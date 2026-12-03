@@ -289,7 +289,8 @@
       for (let t = 0; t <= span + 0.01; t += stepMs) {
         const x = Math.round(xOf(t, w)) + 0.5
         c.beginPath(); c.moveTo(x, TL.ruler - 6); c.lineTo(x, h - 4); c.globalAlpha = 0.6; c.stroke(); c.globalAlpha = 1
-        c.fillText(t >= 1000 ? (t / 1000).toFixed(stepMs < 1000 ? 2 : 0) + 's' : t + 'ms', x + 4, 10)
+        const lbl = t >= 1000 ? (t / 1000).toFixed(stepMs < 1000 ? 2 : 0) + 's' : t + 'ms'
+        if (x + 4 + c.measureText(lbl).width < w) c.fillText(lbl, x + 4, 10)
       }
       // lanes
       clip.lanes.forEach((l, i) => {
