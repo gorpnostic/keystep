@@ -1,0 +1,172 @@
+/* ============================================================================
+   Kainz Code design tokens (ds/tokens.css). Loaded first.
+
+   Three layers:
+   1. Foundations: space, radius, type, shadow, motion, z-index. Fixed, the same in every theme.
+   2. Semantic colours (--k-*): what a colour is FOR (surface, border, text, accent, success...). A theme sets
+      exactly these (ds/themes.js writes them into <style id="theme-vars">); nothing else in the app
+      should name a raw colour. The defaults below are the Kainz theme, so the app looks right even if
+      themes.js never ran.
+   3. Legacy aliases: the names the pre-redesign CSS used (--bg, --side, --raised, --text-2 ...). They
+      point at the semantic tokens so old rules follow the theme. New code uses --k-* only.
+
+   Settings > Appearance changes the foundations through html attributes / inline vars:
+   --k-font-ui, --k-font-size (base px), data-density (compact|comfy|spacious), data-motion (off),
+   --col (chat width).
+   ========================================================================== */
+
+:root {
+  /* ---------- foundations ---------- */
+  --k-font-ui: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --k-font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, monospace;
+  --k-font-size: 13px;               /* base UI size; chat text is --k-text-chat */
+
+  --k-space-1: 4px;
+  --k-space-2: 8px;
+  --k-space-3: 12px;
+  --k-space-4: 16px;
+  --k-space-5: 20px;
+  --k-space-6: 24px;
+  --k-space-8: 32px;
+  --k-space-12: 48px;
+
+  --k-radius-xs: 6px;
+  --k-radius-sm: 8px;
+  --k-radius: 10px;
+  --k-radius-lg: 14px;
+  --k-radius-xl: 18px;
+  --k-radius-full: 999px;
+
+  --k-text-2xs: 10.5px;
+  --k-text-xs: 11.5px;
+  --k-text-sm: 12.5px;
+  --k-text-md: 13.5px;
+  --k-text-lg: 15px;
+  --k-text-xl: 18px;
+  --k-text-2xl: 22px;
+  --k-text-3xl: 28px;
+  --k-text-chat: 14.5px;
+  --k-weight-medium: 500;
+  --k-weight-semibold: 600;
+  --k-weight-bold: 650;
+
+  --k-control-h: 30px;              /* buttons, inputs, selects; density changes it */
+  --k-control-h-sm: 26px;
+  --k-row-h: 32px;                  /* sidebar rows */
+
+  --k-ease: cubic-bezier(.2, .8, .2, 1);
+  --k-ease-out: cubic-bezier(.16, 1, .3, 1);
+  --k-dur-1: 90ms;
+  --k-dur-2: 160ms;
+  --k-dur-3: 260ms;
+
+  --k-z-sidebar: 5;
+  --k-z-overlay: 55;
+  --k-z-toast: 70;
+  --k-z-menu: 90;
+  --k-z-tip: 100;
+
+  /* ---------- semantic colours: the Kainz theme (bro's palette) ---------- */
+  --k-bg: #14161b;                  /* the chat column */
+  --k-bg-sidebar: #0e1015;          /* the sidebar, code blocks, inset wells */
+  --k-surface: #1b1d22;             /* raised: header, composer, cards, menus */
+  --k-surface-2: #17191e;           /* soft hover / selected-group tint */
+  --k-hover: #1e2025;               /* hovered + active rows, segmented "on" */
+  --k-field: #1b1d22;               /* inputs */
+  --k-border: #26282d;
+  --k-border-2: #303237;
+  --k-border-3: #3b3d43;
+  --k-text: #e4e6eb;
+  --k-text-2: #8a8c91;
+  --k-text-3: #5b5d62;
+  --k-accent: #d97757;              /* Claude clay; ChatGPT tab swaps it */
+  --k-on-accent: #120a07;
+  --k-solid: #e4e6eb;               /* filled primary buttons (New session, send) */
+  --k-on-solid: #0e1015;
+  --k-solid-hover: #ffffff;
+  --k-success: #8fcf9c;
+  --k-warning: #ffb86c;
+  --k-danger: #ef7b7b;
+  --k-info: #4c8dff;
+  --k-link: #7fb0ff;
+  --k-purple: #b486ea;
+  --k-teal: #86ead7;
+  --k-user-bubble: #1e2025;
+  --k-user-border: #303237;
+  --k-code-bg: #0e1015;
+  --k-term-bg: #14161b;
+  --k-main-tint: transparent;       /* over the chat column; backdrop themes set it */
+  --k-overlay: rgba(5, 6, 8, .62);
+  --k-shadow-color: rgba(0, 0, 0, .45);
+  --k-diff-add: #b5ecc0;
+  --k-diff-del: #ffb0b0;
+  --k-scheme: dark;
+
+  /* derived: never set by a theme */
+  --k-focus: color-mix(in srgb, var(--k-accent) 55%, transparent);
+  --k-selection: color-mix(in srgb, var(--k-info) 35%, transparent);
+  --k-accent-soft: color-mix(in srgb, var(--k-accent) 14%, transparent);
+  --k-success-soft: color-mix(in srgb, var(--k-success) 13%, transparent);
+  --k-warning-soft: color-mix(in srgb, var(--k-warning) 13%, transparent);
+  --k-danger-soft: color-mix(in srgb, var(--k-danger) 13%, transparent);
+  --k-info-soft: color-mix(in srgb, var(--k-info) 14%, transparent);
+  --k-shadow-sm: 0 1px 2px var(--k-shadow-color);
+  --k-shadow: 0 10px 30px var(--k-shadow-color);
+  --k-shadow-lg: 0 24px 80px var(--k-shadow-color);
+  --k-ring: 0 0 0 2px var(--k-focus);
+  /* effort levels: cool to hot, so more thinking reads as more heat; Ultracode is its own colour (and shimmers) */
+  --k-eff-minimal: var(--k-text-3);
+  --k-eff-low: var(--k-info);
+  --k-eff-medium: var(--k-teal);
+  --k-eff-high: var(--k-success);
+  --k-eff-xhigh: var(--k-warning);
+  --k-eff-max: var(--k-danger);
+  --k-eff-ultra: var(--k-purple);
+
+  /* ---------- legacy aliases (old CSS + JS inline styles) ---------- */
+  --side: var(--k-bg-sidebar);
+  --bg: var(--k-bg);
+  --raised: var(--k-surface);
+  --row: var(--k-hover);
+  --row-soft: var(--k-surface-2);
+  --field: var(--k-field);
+  --line: var(--k-border);
+  --line-2: var(--k-border-2);
+  --line-3: var(--k-border-3);
+  --text: var(--k-text);
+  --text-2: var(--k-text-2);
+  --text-3: var(--k-text-3);
+  --ok: var(--k-success);
+  --warn: var(--k-warning);
+  --danger: var(--k-danger);
+  --alert: var(--k-danger);
+  --blue: var(--k-info);
+  --purple: var(--k-purple);
+  --teal: var(--k-teal);
+  --clay: var(--k-accent);
+  --link: var(--k-link);
+  --solid: var(--k-solid);
+  --on-solid: var(--k-on-solid);
+  --solid-hover: var(--k-solid-hover);
+  --main: var(--k-main-tint);
+  --term-bg: var(--k-term-bg);
+  --overlay: var(--k-overlay);
+  --shadow: var(--k-shadow);
+  --diff-del: var(--k-diff-del);
+  --diff-add: var(--k-diff-add);
+  --sans: var(--k-font-ui);
+  --mono: var(--k-font-mono);
+  --side-w: 290px;
+  --col: 800px;
+}
+
+/* ---------- density ---------- */
+html[data-density="compact"] { --k-control-h: 27px; --k-control-h-sm: 23px; --k-row-h: 28px; }
+html[data-density="spacious"] { --k-control-h: 34px; --k-control-h-sm: 29px; --k-row-h: 36px; }
+
+/* ---------- reduced motion (Settings > Appearance > Animations, or the OS setting) ---------- */
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after {
+  animation-duration: 0s !important; animation-iteration-count: 1 !important;
+  transition-duration: 0s !important; scroll-behavior: auto !important;
+}
+html[data-motion="off"] { --k-dur-1: 0ms; --k-dur-2: 0ms; --k-dur-3: 0ms; }

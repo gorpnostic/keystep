@@ -1,0 +1,9 @@
+/* NohBoard layout drawing, shared by the app and the overlay */
+.nb-root { position: relative; }
+.nb-key {
+  position: absolute; box-sizing: border-box;
+  background-size: 100% 100%; background-repeat: no-repeat;
+  display: grid; place-items: center; overflow: hidden;
+}
+.nb-lab { white-space: pre; text-align: center; line-height: 1.05; pointer-events: none; }
+.nb-speed { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }

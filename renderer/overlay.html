@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>Keystep overlay</title>
+  <link rel="stylesheet" href="nohboard.css">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #00ff00; -webkit-app-region: drag; user-select: none; }
+    #host { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    #msg { position: absolute; inset: 0; display: grid; place-items: center; font: 13px "Microsoft Sans Serif", Arial; color: #000; text-align: center; padding: 12px; }
+  </style>
+</head>
+<body>
+  <div id="host"></div>
+  <div id="msg" hidden></div>
+  <script src="nohboard.js"></script>
+  <script src="clip.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "keystep",
+  "productName": "Keystep",
+  "version": "0.1.0",
+  "description": "Record keybinds and mouse inputs, replay them in slow motion on your NohBoard layout.",
+  "main": "main.js",
+  "author": "Kainz",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build-helper": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-helper.ps1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0"
+  }
+}

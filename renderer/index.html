@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+  <title>Keystep</title>
+  <link rel="stylesheet" href="kit/ds/tokens.css">
+  <link rel="stylesheet" href="kit/style.css">
+  <link rel="stylesheet" href="kit/themes.css">
+  <link rel="stylesheet" href="kit/ds/components.css">
+  <link rel="stylesheet" href="kit/layout.css">
+  <link rel="stylesheet" href="kit/settings.css">
+  <link rel="stylesheet" href="kit/settings-look.css">
+  <link rel="stylesheet" href="nohboard.css">
+  <link rel="stylesheet" href="app.css">
+  <script src="kit/theme-boot.js"></script>
+</head>
+<body>
+  <canvas id="bg-field" hidden></canvas>
+  <canvas id="bg-canvas" hidden></canvas>
+  <div id="ambient"></div>
+
+  <aside id="side">
+    <header class="side-head">
+      <span class="wordmark">keystep<b>.</b></span>
+      <span class="grow"></span>
+      <span class="helper-dot" id="helper-dot" data-tip="Input reader running"></span>
+    </header>
+    <div class="list" id="list"></div>
+    <div class="side-foot">
+      <button class="new rec-btn" id="rec-btn">
+        <span class="rdot"></span><span class="rec-l" id="rec-label">Record</span><span class="grow"></span><kbd class="k-kbd" id="rec-kbd">F8</kbd>
+      </button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header id="top" class="top">
+      <span class="top-ic" id="top-ic"></span>
+      <span class="t" id="title">Live input</span>
+      <span class="p" id="sub"></span>
+      <span class="grow"></span>
+      <span class="k-badge accent ovl-badge" id="ovl-badge" hidden>Overlay showing replay</span>
+      <div class="seg" id="speed"></div>
+      <button class="icon-btn" id="ovl-btn" data-tip="Overlay window for OBS" data-tip-kbd="O"></button>
+      <button class="icon-btn" id="gear" data-tip="Settings"></button>
+    </header>
+    <div id="views" class="views-host">
+      <section class="sv active" id="v-main">
+        <div class="stage-wrap" id="stage-wrap">
+          <div class="stage" id="stage"><div id="board-host"></div><div class="stage-msg" id="stage-msg" hidden></div></div>
+        </div>
+        <div class="readout" id="readout">
+          <div class="held" id="held"></div>
+          <div class="last" id="last"></div>
+        </div>
+        <div class="dock" id="dock">
+          <div class="transport">
+            <button class="k-icon-btn" id="b-start" data-tip="Back to start" data-tip-kbd="Home"></button>
+            <button class="k-icon-btn" id="b-prev" data-tip="Previous press or release" data-tip-kbd="Left"></button>
+            <button class="play" id="b-play" data-tip="Play / pause" data-tip-kbd="Space"></button>
+            <button class="k-icon-btn" id="b-next" data-tip="Next press or release" data-tip-kbd="Right"></button>
+            <span class="time" id="time"></span>
+            <span class="grow"></span>
+            <button class="k-icon-btn" id="b-loop" data-tip="Loop" data-tip-kbd="L"></button>
+            <button class="k-icon-btn" id="b-more" data-tip="More"></button>
+          </div>
+          <div class="tl-wrap" id="tl-wrap"><canvas id="tl"></canvas></div>
+        </div>
+        <div class="live-hint" id="live-hint"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="settings" class="settings" hidden>
+    <div class="spanel">
+      <header class="sp-top">
+        <span class="sp-title">Settings</span>
+        <nav class="sp-tabs" id="sp-tabs"><button class="on" data-tab="general">General</button><button data-tab="themes">Themes</button><button data-tab="about">About</button></nav>
+        <span class="grow"></span>
+        <button class="sp-close" id="sp-close" title="Close (Esc)">&times;</button>
+      </header>
+      <div class="sp-body" id="sp-body"></div>
+    </div>
+  </div>
+
+  <script src="kit/ds/icons.js"></script>
+  <script src="kit/ds/ui.js"></script>
+  <script src="kit/ds/themes.js"></script>
+  <script src="kit/bg.js"></script>
+  <script src="kit/glass.js"></script>
+  <script src="kit/winctl.js"></script>
+  <script src="nohboard.js"></script>
+  <script src="clip.js"></script>
+  <script src="settings.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

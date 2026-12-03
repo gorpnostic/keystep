@@ -1,0 +1,316 @@
+// Keystep main process: runs the raw-input helper, records clips, stores them, reads the NohBoard layout,
+// and owns the two windows (the app and the pop-out overlay for OBS).
+const { app, BrowserWindow, ipcMain, shell, screen } = require('electron')
+const path = require('path')
+const fs = require('fs')
+const cp = require('child_process')
+
+// test mode (tools\shot.ps1): own data folder, offscreen windows, scripted steps -> PNGs. Never pops a window up.
+if (process.env.KS_DATA) app.setPath('userData', process.env.KS_DATA)
+const SHOT = process.env.KS_SHOT ? JSON.parse(require('fs').readFileSync(process.env.KS_SHOT, 'utf8')) : null
+
+const ROOT = __dirname
+const HELPER = path.join(ROOT, 'helper', 'keystep-input.exe')
+const DATA = app.getPath('userData')
+const REC_DIR = path.join(DATA, 'recordings')
+const TRASH_DIR = path.join(DATA, 'trash')
+const PREFS = path.join(DATA, 'prefs.json')
+const NOHBOARD = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'NohBoard')
+
+fs.mkdirSync(REC_DIR, { recursive: true })
+fs.mkdirSync(TRASH_DIR, { recursive: true })
+
+// ---------- prefs ----------
+const DEFAULT_PREFS = { hotkey: 119, overlayOnTop: true, overlayScale: 1, overlayBounds: null, winBounds: null, layout: null, preRoll: 250, postRoll: 400 }
+let prefs = { ...DEFAULT_PREFS }
+try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(fs.readFileSync(PREFS, 'utf8')) } } catch { }
+let prefsTimer = null
+function savePrefs () {
+  clearTimeout(prefsTimer)
+  prefsTimer = setTimeout(() => { try { fs.writeFileSync(PREFS, JSON.stringify(prefs, null, 2)) } catch { } }, 300)
+}
+
+// ---------- windows ----------
+let win = null
+let overlay = null
+const send = (ch, data) => { for (const w of [win, overlay]) if (w && !w.isDestroyed()) w.webContents.send(ch, data) }
+
+function createWindow () {
+  const b = prefs.winBounds || {}
+  win = new BrowserWindow({
+    width: b.width || 1180, height: b.height || 780, x: b.x, y: b.y, minWidth: 820, minHeight: 560,
+    titleBarStyle: 'hidden', backgroundColor: '#14161b', show: false, title: 'Keystep',
+    icon: path.join(ROOT, 'renderer', 'icon.png'),
+    webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: false, backgroundThrottling: false, offscreen: !!SHOT }
+  })
+  win.loadFile(path.join(ROOT, 'renderer', 'index.html'))
+  win.once('ready-to-show', () => { if (!SHOT) win.show() })
+  if (SHOT) win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning' || e.level === 3 || e.level === 2) console.log('[renderer]', e.message, e.sourceId ? path.basename(e.sourceId) + ':' + e.lineNumber : '') })
+  if (SHOT) win.webContents.once('did-finish-load', () => runShots().catch(e => { console.error(e); app.exit(1) }))
+  const keep = () => { if (!win.isMaximized() && !win.isMinimized()) { prefs.winBounds = win.getBounds(); savePrefs() } }
+  win.on('resize', keep); win.on('move', keep)
+  win.on('maximize', () => win.webContents.send('win:max', true))
+  win.on('unmaximize', () => win.webContents.send('win:max', false))
+  win.on('close', () => { prefs.overlayWasOpen = !!(overlay && !overlay.isDestroyed()) })
+  win.on('closed', () => { win = null; if (overlay && !overlay.isDestroyed()) overlay.close(); app.quit() })
+}
+
+function openOverlay () {
+  if (overlay && !overlay.isDestroyed()) { overlay.show(); overlay.focus(); return }
+  const lay = loadLayout()
+  const s = prefs.overlayScale || 1
+  const w = Math.round((lay.ok ? lay.width : 450) * s), h = Math.round((lay.ok ? lay.height : 237) * s)
+  const b = prefs.overlayBounds
+  const onScreen = b && screen.getAllDisplays().some(d => b.x >= d.bounds.x - 50 && b.y >= d.bounds.y - 50 && b.x < d.bounds.x + d.bounds.width && b.y < d.bounds.y + d.bounds.height)
+  overlay = new BrowserWindow({
+    width: onScreen ? b.width : w, height: onScreen ? b.height : h, x: onScreen ? b.x : undefined, y: onScreen ? b.y : undefined,
+    frame: false, resizable: true, useContentSize: true, alwaysOnTop: !!prefs.overlayOnTop, skipTaskbar: false,
+    title: 'Keystep overlay', backgroundColor: lay.ok ? lay.bgColor : '#00ff00', minWidth: 120, minHeight: 60,
+    icon: path.join(ROOT, 'renderer', 'icon.png'),
+    webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: false, backgroundThrottling: false, offscreen: !!SHOT }, show: !SHOT
+  })
+  overlay.loadFile(path.join(ROOT, 'renderer', 'overlay.html'))
+  const keep = () => { prefs.overlayBounds = overlay.getBounds(); savePrefs() }
+  overlay.on('resize', keep); overlay.on('move', keep)
+  overlay.on('closed', () => { overlay = null; if (win && !win.isDestroyed()) win.webContents.send('overlay:open', false) })
+  // tell the player once the page can actually receive frames
+  overlay.webContents.on('did-finish-load', () => { if (win && !win.isDestroyed()) win.webContents.send('overlay:open', true) })
+}
+
+// ---------- raw input helper ----------
+let helper = null
+let helperOk = false
+let held = new Set() // "k160", "b0" currently down (to drop auto-repeat and keep recordings clean)
+
+function ensureHelper () {
+  const src = path.join(ROOT, 'helper', 'RawInput.cs')
+  const stale = !fs.existsSync(HELPER) || fs.statSync(src).mtimeMs > fs.statSync(HELPER).mtimeMs
+  if (!stale) return true
+  const csc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+  const r = cp.spawnSync(csc, ['/nologo', '/optimize+', '/target:winexe', '/platform:x64', '/out:' + HELPER, src], { encoding: 'utf8' })
+  if (r.status !== 0) { console.error('helper build failed', r.stdout, r.stderr); return false }
+  return true
+}
+
+let batch = []
+let batchTimer = null
+function queue (ev) {
+  batch.push(ev)
+  if (!batchTimer) batchTimer = setTimeout(() => { batchTimer = null; const b = batch; batch = []; send('input', b) }, 8)
+}
+
+function startHelper () {
+  if (!ensureHelper()) { helperOk = false; return }
+  helper = cp.spawn(HELPER, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  let buf = ''
+  helper.stdout.setEncoding('utf8')
+  helper.stdout.on('data', d => {
+    buf += d
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i)); buf = buf.slice(i + 1) }
+  })
+  helper.on('exit', code => {
+    helperOk = false; helper = null
+    send('status', status())
+    if (!app.isQuitting) setTimeout(startHelper, 1500) // never leave the app deaf
+  })
+  helperOk = true
+}
+
+function onLine (l) {
+  const p = l.split(' ')
+  const type = p[0]
+  const t = +p[1]
+  let ev
+  if (type === 'k' || type === 'b') {
+    const id = type + p[2]; const down = p[3] === '1'
+    if (down) { if (held.has(id)) return; held.add(id) } else { if (!held.has(id)) return; held.delete(id) }
+    if (type === 'k' && +p[2] === prefs.hotkey) { if (down) toggleRecording(t); return } // the hotkey never lands in a clip
+    ev = [type, t, +p[2], down ? 1 : 0]
+  } else if (type === 'w') ev = ['w', t, +p[2], 0]
+  else if (type === 'm') ev = ['m', t, +p[2], +p[3]]
+  else return
+  // clicks and alt-tabs inside Keystep itself (Record button, switching to the game) stay out of the clip
+  if (rec && !(win && !win.isDestroyed() && win.isFocused())) rec.events.push(ev)
+  queue(ev)
+}
+
+// ---------- recording ----------
+let rec = null // { start, events }
+
+function toggleRecording (t) { if (rec) stopRecording(t); else startRecording(t) }
+
+function startRecording (t) {
+  rec = { start: t ?? null, startedAt: Date.now(), events: [] }
+  send('rec', { on: true, startedAt: rec.startedAt })
+}
+
+function stopRecording (t) {
+  if (!rec) return
+  const r = rec; rec = null
+  const evs = r.events
+  const edges = evs.filter(e => e[0] !== 'm')
+  if (!edges.length) { send('rec', { on: false, saved: null, reason: 'nothing pressed' }); return }
+  // trim to the action: a little lead-in before the first press, a little tail after the last release
+  const first = edges[0][1]
+  const last = edges[edges.length - 1][1]
+  const t0 = Math.max(r.start ?? first, first - prefs.preRoll)
+  const t1 = last + prefs.postRoll
+  const kept = evs.filter(e => e[1] >= t0 && e[1] <= t1).map(e => [e[0], +(e[1] - t0).toFixed(2), e[2], e[3]])
+  // anything still held when recording stopped gets released at the end, so the replay doesn't stick
+  const down = new Map()
+  for (const e of kept) if (e[0] === 'k' || e[0] === 'b') { const id = e[0] + e[2]; if (e[3]) down.set(id, e); else down.delete(id) }
+  const dur = +(t1 - t0).toFixed(2)
+  for (const [, e] of down) kept.push([e[0], dur, e[2], 0])
+  const n = fs.readdirSync(REC_DIR).filter(f => f.endsWith('.json')).length + 1
+  const id = new Date().toISOString().replace(/[:.]/g, '-')
+  const clip = { v: 1, id, name: 'Recording ' + n, created: Date.now(), duration: dur, events: kept }
+  fs.writeFileSync(path.join(REC_DIR, id + '.json'), JSON.stringify(clip))
+  send('rec', { on: false, saved: id })
+}
+
+function listRecordings () {
+  const out = []
+  for (const f of fs.readdirSync(REC_DIR)) {
+    if (!f.endsWith('.json')) continue
+    try {
+      const c = JSON.parse(fs.readFileSync(path.join(REC_DIR, f), 'utf8'))
+      out.push({ id: c.id, name: c.name, created: c.created, duration: c.duration, presses: c.events.filter(e => (e[0] === 'k' || e[0] === 'b') && e[3] === 1).length + c.events.filter(e => e[0] === 'w').length })
+    } catch { }
+  }
+  return out.sort((a, b) => b.created - a.created)
+}
+const recPath = id => path.join(REC_DIR, path.basename(String(id)) + '.json')
+
+// ---------- NohBoard layout ----------
+let layoutCache = null
+function nbSettings () {
+  try { return JSON.parse(fs.readFileSync(path.join(NOHBOARD, 'NohBoard.json'), 'utf8')) } catch { return null }
+}
+function loadLayout (force) {
+  if (layoutCache && !force) return layoutCache
+  const nb = nbSettings()
+  const pick = prefs.layout || (nb && { category: nb.LoadedCategory, keyboard: nb.LoadedKeyboard, style: nb.LoadedStyle, globalStyle: nb.LoadedGlobalStyle })
+  if (!pick) return (layoutCache = { ok: false, reason: 'NohBoard not found at ' + NOHBOARD })
+  try {
+    const catDir = path.join(NOHBOARD, 'keyboards', pick.category)
+    const kbDir = path.join(catDir, pick.keyboard)
+    const kb = JSON.parse(fs.readFileSync(path.join(kbDir, 'keyboard.json'), 'utf8'))
+    const stylePath = pick.globalStyle ? path.join(NOHBOARD, 'keyboards', 'global', pick.style + '.style') : path.join(kbDir, pick.style + '.style')
+    const style = fs.existsSync(stylePath) ? JSON.parse(fs.readFileSync(stylePath, 'utf8')) : null
+    // every image the style mentions, as data URLs (NohBoard keeps them in <category>\images)
+    const images = {}
+    const want = new Set()
+    const walk = o => { if (!o || typeof o !== 'object') return; for (const [k, v] of Object.entries(o)) { if (/ImageFileName$/.test(k) && v) want.add(v); else walk(v) } }
+    walk(style)
+    for (const f of want) {
+      const p = [path.join(catDir, 'images', f), path.join(kbDir, f), path.join(kbDir, 'images', f)].find(x => fs.existsSync(x))
+      if (p) images[f] = 'data:image/' + (path.extname(p).slice(1).toLowerCase() === 'jpg' ? 'jpeg' : path.extname(p).slice(1).toLowerCase()) + ';base64,' + fs.readFileSync(p).toString('base64')
+    }
+    const bg = style && style.BackgroundColor
+    const bgColor = bg ? `rgb(${bg.Red}, ${bg.Green}, ${bg.Blue})` : '#00ff00'
+    layoutCache = { ok: true, pick, width: kb.Width, height: kb.Height, elements: kb.Elements, style, images, bgColor, mouseSensitivity: nb ? nb.MouseSensitivity : 50, scrollHold: nb ? nb.ScrollHold : 50 }
+  } catch (e) {
+    layoutCache = { ok: false, reason: 'Could not read the NohBoard layout: ' + e.message, pick }
+  }
+  return layoutCache
+}
+function listLayouts () {
+  const out = []
+  try {
+    for (const cat of fs.readdirSync(path.join(NOHBOARD, 'keyboards'))) {
+      const cd = path.join(NOHBOARD, 'keyboards', cat)
+      if (!fs.statSync(cd).isDirectory() || cat === 'global') continue
+      for (const kb of fs.readdirSync(cd)) {
+        const kd = path.join(cd, kb)
+        if (!fs.existsSync(path.join(kd, 'keyboard.json'))) continue
+        const styles = fs.readdirSync(kd).filter(f => f.endsWith('.style')).map(f => f.slice(0, -6))
+        out.push({ category: cat, keyboard: kb, styles })
+      }
+    }
+  } catch { }
+  return out
+}
+
+function status () {
+  const nb = nbSettings()
+  return { helperOk, recording: !!rec, recStartedAt: rec ? rec.startedAt : null, hotkey: prefs.hotkey, overlayOpen: !!(overlay && !overlay.isDestroyed()), nohboard: !!nb }
+}
+
+// ---------- IPC ----------
+ipcMain.handle('win:ctl', (e, op) => {
+  const w = BrowserWindow.fromWebContents(e.sender)
+  if (!w) return false
+  if (op === 'min') w.minimize()
+  else if (op === 'max') { if (w.isMaximized()) w.unmaximize(); else w.maximize() }
+  else if (op === 'close') w.close()
+  return w.isMaximized()
+})
+ipcMain.handle('status', () => status())
+ipcMain.handle('prefs:get', () => prefs)
+ipcMain.handle('prefs:set', (e, patch) => {
+  const before = JSON.stringify(prefs.layout)
+  Object.assign(prefs, patch); savePrefs()
+  if ('overlayOnTop' in patch && overlay && !overlay.isDestroyed()) overlay.setAlwaysOnTop(!!prefs.overlayOnTop)
+  if ('layout' in patch && JSON.stringify(prefs.layout) !== before) { loadLayout(true); send('layout:changed') ; if (overlay && !overlay.isDestroyed()) overlay.setBackgroundColor(layoutCache.ok ? layoutCache.bgColor : '#00ff00') }
+  send('status', status())
+  return prefs
+})
+ipcMain.handle('layout:get', () => loadLayout())
+ipcMain.handle('layout:list', () => ({ list: listLayouts(), current: (loadLayout().pick) || null, fromNohBoard: !prefs.layout }))
+ipcMain.handle('layout:reload', () => { const l = loadLayout(true); send('layout:changed'); return l })
+ipcMain.handle('rec:toggle', () => { toggleRecording(null); return status() })
+ipcMain.handle('rec:list', () => listRecordings())
+ipcMain.handle('rec:get', (e, id) => { try { return JSON.parse(fs.readFileSync(recPath(id), 'utf8')) } catch { return null } })
+ipcMain.handle('rec:rename', (e, id, name) => {
+  const c = JSON.parse(fs.readFileSync(recPath(id), 'utf8'))
+  c.name = String(name).slice(0, 80) || c.name
+  fs.writeFileSync(recPath(id), JSON.stringify(c))
+  return true
+})
+ipcMain.handle('rec:delete', (e, id) => { fs.renameSync(recPath(id), path.join(TRASH_DIR, path.basename(recPath(id)))); return true })
+ipcMain.handle('rec:restore', (e, id) => { fs.renameSync(path.join(TRASH_DIR, path.basename(recPath(id))), recPath(id)); return true })
+ipcMain.handle('rec:folder', () => shell.openPath(REC_DIR))
+ipcMain.handle('overlay:toggle', () => { if (overlay && !overlay.isDestroyed()) overlay.close(); else openOverlay(); return true })
+ipcMain.handle('overlay:fit', () => {
+  if (!overlay || overlay.isDestroyed()) return
+  const l = loadLayout(); const s = prefs.overlayScale || 1
+  if (l.ok) overlay.setContentSize(Math.round(l.width * s), Math.round(l.height * s))
+})
+// the player in the app window drives the overlay while a replay is engaged
+ipcMain.on('overlay:frame', (e, f) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay:frame', f) })
+
+// ---------- test mode ----------
+async function runShots () {
+  const wait = ms => new Promise(r => setTimeout(r, ms))
+  if (SHOT.size) win.setContentSize(SHOT.size[0], SHOT.size[1])
+  await wait(SHOT.settle || 1500)
+  for (const s of SHOT.steps) {
+    if (s.overlay && !(overlay && !overlay.isDestroyed())) { openOverlay(); await wait(1200) }
+    if (s.js) { try { await win.webContents.executeJavaScript(s.js) } catch (e) { console.error('step js failed', s.name, e.message) } }
+    await wait(s.wait || 400)
+    if (s.name) {
+      const target = s.overlay ? overlay : win
+      const img = await target.webContents.capturePage()
+      fs.writeFileSync(path.join(SHOT.out, s.name + '.png'), img.toPNG())
+      console.log('shot', s.name, img.getSize().width + 'x' + img.getSize().height)
+    }
+  }
+  const errs = await win.webContents.executeJavaScript('window.__errs || []')
+  if (errs.length) console.log('renderer errors:', JSON.stringify(errs))
+  app.exit(0)
+}
+
+// ---------- lifecycle ----------
+if (SHOT) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+app.whenReady().then(() => {
+  createWindow()
+  startHelper()
+  if (prefs.overlayWasOpen && !SHOT) openOverlay()
+})
+app.on('before-quit', () => {
+  app.isQuitting = true
+  try { fs.writeFileSync(PREFS, JSON.stringify(prefs, null, 2)) } catch { }
+  if (helper) { try { helper.stdin.end() } catch { } try { helper.kill() } catch { } }
+})
+app.on('window-all-closed', () => app.quit())

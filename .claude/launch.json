@@ -1,0 +1,10 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Keystep",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["start"]
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+/* ============================================================================
+   Themes. Default is the bro look in style.css :root; each block below only overrides tokens
+   plus the few rules a theme needs. html[data-theme] (and html[data-bg] for the animated ones)
+   is set before first paint by theme-boot.js. The set and most of the values come from
+   apps\audio-player (its styles.css theme section + bg.js), adapted to this layout.
+   ========================================================================== */
+
+#bg-canvas, #bg-field, #ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; width: 100%; height: 100%; }
+#ambient { display: none; }
+html[data-bg] :is(#side, #main), html[data-theme="glass"] :is(#side, #main) { z-index: 1; }
+
+/* ---------- animated themes (shared) ----------
+   Panels are translucent tints with no backdrop blur: the backdrop changes every frame, and
+   re-blurring it 30-60 times a second isn't worth it. Each theme sets its sky + tint colours. */
+html[data-bg] #side { border-right-color: var(--line); }
+html[data-bg] .top { background: color-mix(in srgb, var(--bg) 45%, transparent); }
+
+/* the scene shows through: sidebar, top bar and composer are frosted glass over it (measured: the blur costs the
+   compositor, not the page; it still holds 60 fps on the 2080 Ti). Matrix keeps its dark panels for the text. */
+html[data-bg]:not([data-theme="matrix"]) :is(#side, .top, .sv .box) {
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+}
+html[data-bg]:not([data-theme="matrix"]) .sv .box { background: color-mix(in srgb, var(--bg) 62%, transparent); }
+/* each theme's accent runs through the UI: the send button, the focused prompt, the open chat, your messages */
+html[data-bg] .send:not(.stop) { background: var(--clay); color: #07080c; box-shadow: 0 0 18px color-mix(in srgb, var(--clay) 45%, transparent); }
+html[data-bg] .sv .box:focus-within { border-color: color-mix(in srgb, var(--clay) 55%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--clay) 30%, transparent), 0 10px 44px color-mix(in srgb, var(--clay) 16%, transparent); }
+html[data-bg] .row.active { box-shadow: inset 2px 0 0 var(--clay); }
+html[data-bg] .it.user > .b { background: color-mix(in srgb, var(--clay) 13%, rgba(0, 0, 0, .38)); border-color: color-mix(in srgb, var(--clay) 28%, transparent); }
+html[data-bg] .wordmark b, html[data-bg] .mic-btn:hover { color: var(--clay); }
+/* text over a moving scene: a soft shadow keeps it crisp */
+html[data-bg]:not([data-theme="matrix"]) :is(.md, .it.thinking, .note, .tool-h) { text-shadow: 0 1px 3px rgba(0, 0, 0, .55); }
+html[data-bg] :is(.box, .menu, .card, .quick) { background: color-mix(in srgb, var(--bg) 82%, transparent); }
+/* popovers sit over moving text: nearly opaque, or the chat shows through them (the / picker did) */
+html[data-bg] :is(.slash, .menu) { background: color-mix(in srgb, var(--bg) 97%, transparent); }
+html[data-bg] .qi { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+html[data-bg] .pf-card, html[data-bg] .xf-row, html[data-bg] .agents, html[data-bg] .av-h { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+
+/* ---------- Stars: a slow night sky ---------- */
+html[data-theme="stars"] body {
+  background:
+    radial-gradient(55% 45% at 78% 8%, rgba(88, 60, 190, .32), transparent 70%),
+    radial-gradient(45% 40% at 12% 92%, rgba(40, 120, 190, .22), transparent 70%),
+    radial-gradient(35% 30% at 45% 55%, rgba(170, 70, 160, .10), transparent 70%),
+    linear-gradient(170deg, #0b0d24 0%, #05061a 55%, #020310 100%);
+}
+
+/* ---------- Ocean: underwater light caustics and rising bubbles ---------- */
+html[data-theme="ocean"] body {
+  background:
+    linear-gradient(100deg, transparent 20%, rgba(160, 230, 255, .06) 28%, transparent 36%, transparent 55%, rgba(160, 230, 255, .05) 62%, transparent 70%),
+    linear-gradient(180deg, #0b4a6e 0%, #06304f 35%, #031a30 75%, #020d1a 100%);
+}
+
+/* ---------- Aurora: green-violet curtains over a teal night ---------- */
+html[data-theme="aurora"] body {
+  background:
+    radial-gradient(70% 40% at 50% 100%, rgba(20, 70, 80, .45), transparent 70%),
+    linear-gradient(180deg, #02070d 0%, #041319 45%, #082128 100%);
+}
+
+/* ---------- Fireplace: embers rising out of a warm glow ---------- */
+html[data-theme="fireplace"] body { background: linear-gradient(180deg, #0c0604 0%, #170b06 55%, #2a1208 100%); }
+
+/* ---------- Matrix: black UI, green digital rain behind it, green accent ---------- */
+html[data-theme="matrix"] body { background: #000; }
+
+/* ---------- Liquid Glass ----------
+   After Apple's Liquid Glass references: glass is for the controls that float OVER content, not
+   the content itself, and it's mostly clear, bending what scrolls under it at its rounded edges
+   instead of frosting it. So the chat sits straight on a neutral charcoal wallpaper (Kainz found a
+   multicolour one "too much" and slate blue unwanted, 2026-10-25), and the top bar + composer float over it as glass
+   capsules that the conversation scrolls beneath. glass.js gives those two a real refraction
+   filter (an SVG displacement map per element); the sidebar is a floating glass panel over the
+   static wallpaper, so a plain blur is enough there. Rims are lit from the top-left. */
+html[data-theme="glass"] {
+  --glass: rgba(24, 25, 28, .32);
+  --glass-clear: rgba(28, 29, 32, .3);
+  --glass-blur: blur(26px) saturate(185%);
+  --glass-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 12px 36px rgba(0, 0, 0, .32);
+  --glass-rim: linear-gradient(135deg,
+    rgba(255, 255, 255, .6) 0%, rgba(255, 255, 255, .12) 18%, rgba(255, 255, 255, 0) 40%,
+    rgba(255, 255, 255, 0) 62%, rgba(255, 255, 255, .1) 82%, rgba(255, 255, 255, .36) 100%);
+  --wall: #111214;
+}
+html[data-theme="glass"] body { background: var(--wall); }
+html[data-theme="glass"] #ambient {
+  display: block;
+  background:
+    radial-gradient(70% 80% at 12% 0%, rgba(255, 255, 255, .07), transparent 70%),
+    radial-gradient(60% 70% at 95% 105%, rgba(255, 255, 255, .035), transparent 70%),
+    linear-gradient(160deg, #222326 0%, #18191b 55%, #111214 100%);
+}
+html[data-theme="glass"] #ambient::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(8, 8, 9, .10), rgba(8, 8, 9, .32)); }
+
+/* the frosted material: sidebar, settings, menus, toasts */
+html[data-theme="glass"] :is(#side, .spanel, .menu, .toast) {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+}
+html[data-theme="glass"] #side { margin: 10px 0 10px 10px; border-radius: 22px; border: 0; }
+html[data-theme="glass"] :is(.spanel, .menu, .slash) { background: var(--bg); }
+html[data-theme="glass"] .slash { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-shadow); }
+html[data-theme="glass"] .spanel { position: relative; }
+html[data-theme="glass"] .grip { right: -8px; }
+html[data-theme="glass"] .settings { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+
+/* the clear, refracting material: floating top bar + composer (glass.js adds the lens) */
+html[data-theme="glass"] :is(.top, .sv .box) {
+  background: var(--glass-clear);
+  border: 0;
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(6px) saturate(170%) brightness(.82);
+  backdrop-filter: blur(6px) saturate(170%) brightness(.82);
+}
+html[data-theme="glass"] :is(#side, .spanel, .sv .box)::after, html[data-theme="glass"] .top::before {
+  content: '';
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+html[data-theme="glass"] .sv .box { position: relative; border-radius: 24px; }
+html[data-theme="glass"] .sv .box:focus-within { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 0 0 1px rgba(255, 255, 255, .18), 0 12px 36px rgba(0, 0, 0, .32); }
+html[data-theme="glass"] #winctl { top: 18px; right: 10px; }
+html[data-theme="glass"] .top {
+  position: absolute; z-index: 3;
+  /* the capsule stops short of the window buttons (#winctl, --wco-r), which sit on the wallpaper beside it */
+  top: 10px; left: 10px; right: calc(10px + var(--wco-r));
+  padding-right: 12px;
+  border-radius: 22px;
+}
+
+/* content runs edge to edge and scrolls under the floating glass */
+html[data-theme="glass"] .sv .composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding-bottom: 12px; }
+html[data-theme="glass"] .stream:not(.tail) { padding-top: 78px; }
+html[data-theme="glass"] .stream.tail { padding-bottom: calc(var(--composer-h, 130px) + 18px); }
+html[data-theme="glass"] .cli { padding-top: 64px; }
+html[data-theme="glass"] .sv .foot { color: var(--text-2); text-shadow: 0 1px 6px rgba(8, 8, 9, .9); }
+/* scroll edge effect: the conversation itself fades out as it nears the floating bars (a mask on
+   the scroller), so the real wallpaper shows through. An earlier dark overlay gradient did the same
+   job but drew a visible seam where it met the sidebar column (Kainz, 2026-10-25). */
+html[data-theme="glass"] .sv .chat {
+  -webkit-mask-image: linear-gradient(to bottom,
+    transparent 0, transparent 8px, rgba(0, 0, 0, .55) 34px, #000 76px,
+    #000 calc(100% - var(--composer-h, 130px) + 8px),
+    rgba(0, 0, 0, .55) calc(100% - 64px), transparent calc(100% - 36px), transparent 100%);
+  mask-image: linear-gradient(to bottom,
+    transparent 0, transparent 8px, rgba(0, 0, 0, .55) 34px, #000 76px,
+    #000 calc(100% - var(--composer-h, 130px) + 8px),
+    rgba(0, 0, 0, .55) calc(100% - 64px), transparent calc(100% - 36px), transparent 100%);
+}
+
+/* ---------- settings button ---------- */
+.gear-float { position: absolute; top: 8px; right: calc(12px + var(--wco-r)); z-index: 2; }
+.gear-float[hidden] { display: none; }
+
+/* ---------- backdrop swatches: the sky behind a theme card's mini app (KTheme.mini) + the old switch ---------- */
+.theme-opt { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--side); }
+.theme-opt .grow { flex: 1; }
+.theme-opt .sub { color: var(--text-3); font-size: 12.5px; }
+.theme-opt.dim { opacity: .5; }
+.switch { appearance: none; width: 34px; height: 20px; border-radius: 99px; background: var(--line-3); position: relative; cursor: pointer; flex: none; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: left .15s; }
+.switch:checked { background: var(--ok); }
+.switch:checked::after { left: 17px; background: var(--k-on-accent); }
+
+.tmini.tc-glass {
+  background:
+    radial-gradient(80% 90% at 10% 0%, #4a4c51, transparent 70%),
+    linear-gradient(160deg, #2a2b2f, #141517);
+}
+.tmini.tc-stars {
+  background:
+    radial-gradient(1px 1px at 40% 30%, #fff, transparent),
+    radial-gradient(1px 1px at 70% 45%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 55% 60%, #fff, transparent),
+    radial-gradient(1px 1px at 85% 30%, #cfe0ff, transparent),
+    radial-gradient(1px 1px at 92% 68%, #fff, transparent),
+    radial-gradient(60% 50% at 75% 15%, #3b2a7a, transparent 70%),
+    #05061a;
+}
+.tmini.tc-matrix {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 7px, rgba(0, 255, 65, .55) 7px 8px, transparent 8px 13px),
+    linear-gradient(#000, #001a07);
+}
+.tmini.tc-aurora {
+  background:
+    radial-gradient(60% 30% at 45% 38%, rgba(80, 255, 170, .65), transparent 70%),
+    radial-gradient(45% 25% at 78% 30%, rgba(190, 110, 255, .55), transparent 70%),
+    linear-gradient(#02070d, #082128);
+}
+.tmini.tc-fireplace {
+  background:
+    radial-gradient(2px 2px at 50% 60%, #ffd27a, transparent),
+    radial-gradient(1.5px 1.5px at 72% 40%, #ff9a4a, transparent),
+    radial-gradient(2px 2px at 62% 75%, #ffe3a0, transparent),
+    radial-gradient(80% 60% at 60% 110%, rgba(255, 130, 40, .7), transparent 70%),
+    #0c0604;
+}
+.tmini.tc-ocean {
+  background:
+    repeating-radial-gradient(circle at 60% 20%, transparent 0 6px, rgba(170, 236, 255, .18) 6px 7px),
+    linear-gradient(#0b4a6e, #031a30);
+}
+
+/* The ChatGPT tab's accent comes from the theme (role gpt-accent, ds/themes.js). Only the accent changes: Kainz,
+   2026-11-06, "it should be consistent". Don't bring back a GPT-only grey palette. */
