@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('ks', {
   toggleOverlay: () => ipcRenderer.invoke('overlay:toggle'),
   fitOverlay: () => ipcRenderer.invoke('overlay:fit'),
   overlayFrame: f => ipcRenderer.send('overlay:frame', f),
+  exportVideo: o => ipcRenderer.invoke('export:video', o),
+  onExportProgress: on('export:progress'),
   onInput: on('input'),
   onRec: on('rec'),
   onStatus: on('status'),

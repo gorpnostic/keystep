@@ -232,11 +232,48 @@
     const id = clip.id
     KUI.dropdown(e.currentTarget, [
       { label: 'Rename', icon: 'edit', kbd: 'F2', fn: () => rename(id) },
+      { label: 'Export video...', icon: 'download', desc: 'From the playhead, slowed down, as an MP4', fn: () => exportDialog() },
       { label: 'Copy as text', icon: 'copy', desc: 'Every press and release with its timing', fn: () => copyText(id) },
       { label: 'Show in folder', icon: 'folderOpen', fn: () => ks.openFolder() },
       null,
       { label: 'Delete', icon: 'trash', danger: true, kbd: 'Del', fn: () => remove(id) }
     ], { alignRight: false, up: true })
+  }
+
+  // ---------- export video ----------
+  function exportDialog () {
+    if (!clip) return
+    pause()
+    const o = { from: +(P.t >= clip.duration - 1 ? 0 : P.t / 1000).toFixed(3), to: +(clip.duration / 1000).toFixed(3), speed: P.speed === 1 ? 0.5 : P.speed, bg: 'dark' }
+    const body = KUI.el('div', 'ex-form')
+    const num = (key, label) => {
+      const r = KUI.el('div', 'th-row'); r.innerHTML = `<label class="k-label">${label}</label>`
+      const i = KUI.el('input', 'k-input'); i.type = 'number'; i.step = '0.001'; i.min = '0'; i.max = String(o.to); i.value = o[key]
+      i.oninput = () => { o[key] = +i.value; hint() }
+      r.appendChild(i); return r
+    }
+    const rowOf = (label, ctl) => { const r = KUI.el('div', 'th-row'); r.innerHTML = `<label class="k-label">${label}</label>`; r.appendChild(ctl); return r }
+    const h = KUI.el('div', 'k-hint')
+    const hint = () => { const s = Math.max(0, o.to - o.from) / o.speed; h.textContent = `${s.toFixed(1)} s of video, 60 fps, saved to Videos\\Keystep` }
+    body.append(num('from', 'From (s)'), num('to', 'To (s)'),
+      rowOf('Speed', KUI.seg(SPEEDS.map(s => ({ value: s, label: s + 'x' })), o.speed, v => { o.speed = v; hint() })),
+      rowOf('Background', KUI.seg([{ value: 'dark', label: 'Dark' }, { value: 'green', label: 'Green screen' }], o.bg, v => { o.bg = v })), h)
+    hint()
+    KUI.dialog({
+      title: 'Export video', body, cls: 'narrow',
+      actions: [{ spacer: true }, { label: 'Cancel' }, {
+        label: 'Export', primary: true,
+        fn: async () => {
+          if (!(o.to > o.from)) { KUI.toast('"To" has to be after "From"', { kind: 'warn' }); return false }
+          const t = KUI.toast('Exporting video... 0%', { ms: 600000 })
+          const off = ks.onExportProgress(p => { const el = document.querySelector('.k-toast:last-child .k-toast-t'); if (el) el.textContent = `Exporting video... ${Math.round(p * 100)}%` })
+          const r = await ks.exportVideo({ id: clip.id, from: o.from * 1000, to: o.to * 1000, speed: o.speed, bg: o.bg })
+          off(); t.close()
+          if (r.error) KUI.toast('Export failed: ' + r.error, { kind: 'danger' })
+          else KUI.toast(`Exported ${r.seconds} s video`, { kind: 'ok' })
+        }
+      }]
+    })
   }
 
   // ---------- readout: what's held + the last press ----------

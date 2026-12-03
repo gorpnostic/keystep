@@ -86,3 +86,6 @@ html[data-motion=off] .rec-btn.on .rdot { animation: none; }
 .th-prev .tmini { width: 100%; height: 160px; border-radius: 12px; }
 
 [hidden] { display: none !important; }
+.ex-form { display: flex; flex-direction: column; gap: 10px; min-width: 380px; }
+.ex-form .k-seg { justify-self: start; }
+.ex-form .k-hint { margin-top: 4px; }

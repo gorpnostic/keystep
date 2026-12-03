@@ -12,6 +12,8 @@ show someone exactly what your hands did. Made for explaining movement tech you 
 - **Overlay window** (header button or `O`): a borderless window on NohBoard's green background, for OBS
   (Window Capture + chroma key, same as NohBoard). It shows live input, and switches to the replay while you play,
   scrub or step; it goes back to live when the clip ends or you press Esc.
+- **Export video** (player `...` menu): from the playhead (or any range), at any speed, dark or green-screen background,
+  60 fps MP4 into `Videos\Keystep`. Also scriptable: `KS_EXPORT=<json> electron .` with `{ id, from, to, speed, bg }` (ms).
 - **Copy as text** (right-click a recording): every press/release with millisecond timing, for Discord.
 
 ## Run
@@ -50,5 +52,4 @@ work. Tested with an offscreen screenshot harness and live input on the desktop;
 
 - Not tested in Apex yet: raw input should see everything NohBoard sees, but check the mouse circle in game.
 - NohBoard's "Razer Blackwidow" font isn't installed, so text uses Microsoft Sans Serif (same as NohBoard falls back to).
-- No export to video/GIF yet (use OBS on the overlay window).
 - Wheel presses are shown for NohBoard's ScrollHold (50 ms) of clip time, so they stretch in slow motion on purpose.

@@ -280,6 +280,59 @@ ipcMain.handle('overlay:fit', () => {
 // the player in the app window drives the overlay while a replay is engaged
 ipcMain.on('overlay:frame', (e, f) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay:frame', f) })
 
+ipcMain.handle('export:video', async (e, opts) => {
+  try {
+    const r = await exportVideo(opts, p => { if (!e.sender.isDestroyed()) e.sender.send('export:progress', p) })
+    shell.showItemInFolder(r.out)
+    return r
+  } catch (err) { return { error: err.message } }
+})
+
+// ---------- export video ----------
+// Renders the clip on the NohBoard layout frame by frame in an offscreen window and pipes PNGs into FFmpeg.
+// opts: { id, from, to (ms, clip time), speed (0.5 = half speed), fps, scale, bg: 'dark'|'green', out }
+async function exportVideo (opts, onProgress = () => { }) {
+  const clip = JSON.parse(fs.readFileSync(recPath(opts.id), 'utf8'))
+  const from = Math.max(0, +opts.from || 0)
+  const to = Math.min(clip.duration, opts.to == null ? clip.duration : +opts.to)
+  if (!(to > from)) throw new Error('nothing to export in that range')
+  const speed = +opts.speed || 1; const fps = +opts.fps || 60; const scale = +opts.scale || 2
+  const lay = loadLayout()
+  if (!lay.ok) throw new Error(lay.reason)
+  const W = Math.round(lay.width * scale / 2) * 2; const H = Math.round(lay.height * scale / 2) * 2
+  const bg = opts.bg === 'green' ? 'green' : 'dark'
+  const dir = path.join(app.getPath('videos'), 'Keystep')
+  fs.mkdirSync(dir, { recursive: true })
+  const safe = clip.name.replace(/[^\w .-]+/g, '').trim() || 'clip'
+  const out = opts.out || path.join(dir, `${safe} ${(from / 1000).toFixed(3)}s-${(to / 1000).toFixed(3)}s ${speed}x${bg === 'green' ? ' green' : ''}.mp4`)
+  const w = new BrowserWindow({
+    show: false, width: W, height: H, useContentSize: true, frame: false,
+    webPreferences: { preload: path.join(ROOT, 'preload.js'), contextIsolation: true, sandbox: false, offscreen: true, backgroundThrottling: false }
+  })
+  try {
+    w.webContents.setFrameRate(60)
+    await w.loadFile(path.join(ROOT, 'renderer', 'export.html'), { query: { id: clip.id, bg, scale: String(scale) } })
+    await w.webContents.executeJavaScript('window.__ready')
+    const n = Math.max(1, Math.round((to - from) / speed / 1000 * fps))
+    const ff = cp.spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', '-',
+      '-vf', `scale=${W}:${H}:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow', '-crf', '14', '-movflags', '+faststart', out],
+    { stdio: ['pipe', 'ignore', 'pipe'] })
+    let err = ''
+    ff.stderr.on('data', d => { err += d })
+    const done = new Promise((resolve, reject) => { ff.on('error', reject); ff.on('exit', c => c === 0 ? resolve() : reject(new Error('ffmpeg failed: ' + err.trim()))) })
+    for (let i = 0; i <= n; i++) {
+      const t = Math.min(to, from + i / fps * speed * 1000)
+      await w.webContents.executeJavaScript(`__render(${t})`)
+      const png = (await w.webContents.capturePage()).toPNG()
+      if (!ff.stdin.write(png)) await new Promise(resolve => ff.stdin.once('drain', resolve))
+      onProgress((i + 1) / (n + 1))
+    }
+    ff.stdin.end()
+    await done
+    return { out, frames: n + 1, seconds: +((n + 1) / fps).toFixed(2), width: W, height: H }
+  } finally { if (!w.isDestroyed()) w.destroy() }
+}
+
 // ---------- test mode ----------
 async function runShots () {
   const wait = ms => new Promise(r => setTimeout(r, ms))
@@ -302,8 +355,18 @@ async function runShots () {
 }
 
 // ---------- lifecycle ----------
+// KS_EXPORT=<json file>: render one video and quit (no windows, no input reader)
+const EXPORT = process.env.KS_EXPORT ? JSON.parse(fs.readFileSync(process.env.KS_EXPORT, 'utf8')) : null
 if (SHOT) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (EXPORT) {
+    try {
+      const r = await exportVideo(EXPORT, p => process.stdout.write('\r' + Math.round(p * 100) + '%   '))
+      console.log('\n' + JSON.stringify(r))
+      app.exit(0)
+    } catch (e) { console.error('\nexport failed:', e.message); app.exit(1) }
+    return
+  }
   createWindow()
   startHelper()
   if (prefs.overlayWasOpen && !SHOT) openOverlay()
