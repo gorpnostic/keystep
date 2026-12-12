@@ -93,6 +93,7 @@
     const id = r.dataset.id
     KUI.menu(e.clientX, e.clientY, [
       { label: 'Rename', icon: 'edit', kbd: 'F2', fn: () => rename(id) },
+      { label: 'Copy movement pattern', icon: 'copy', fn: () => copyPattern(id) },
       { label: 'Copy as text', icon: 'copy', fn: () => copyText(id) },
       { label: 'Show in folder', icon: 'folderOpen', fn: () => ks.openFolder() },
       null,
@@ -132,6 +133,13 @@
     }
     await navigator.clipboard.writeText(lines.join('\n'))
     KUI.toast('Copied the key sequence', { kind: 'ok' })
+  }
+
+  // WASD shorthand ("a, aw, awd, wd, d, ds") plus the repeating loop, for Discord
+  async function copyPattern (id) {
+    const raw = await ks.get(id); if (!raw) return
+    await navigator.clipboard.writeText(KSPattern.describe(raw, vk => KS.label('k' + vk)))
+    KUI.toast('Copied the movement pattern', { kind: 'ok' })
   }
 
   // ---------- stage (the NohBoard layout, scaled to fit) ----------
@@ -177,7 +185,7 @@
   function paintHeader () {
     $('top-ic').innerHTML = clip ? ic('clip', 16) : ic('live', 16)
     $('title').textContent = clip ? clip.name : 'Live input'
-    $('sub').textContent = clip ? `${(clip.duration / 1000).toFixed(2)} s · ${clip.presses.length} presses` : (lay && lay.ok ? `${lay.pick.category} / ${lay.pick.keyboard}` : '')
+    $('sub').textContent = clip ? `${(clip.duration / 1000).toFixed(2)} s · ${clip.presses.length} presses` : (lay && lay.ok ? (lay.builtin ? `Built-in layout · ${lay.pick.style}` : `${lay.pick.category} / ${lay.pick.keyboard}`) : '')
     speedSeg.hidden = !clip
   }
   function paintLiveHint () {
@@ -233,6 +241,7 @@
     KUI.dropdown(e.currentTarget, [
       { label: 'Rename', icon: 'edit', kbd: 'F2', fn: () => rename(id) },
       { label: 'Export video...', icon: 'download', desc: 'From the playhead, slowed down, as an MP4', fn: () => exportDialog() },
+      { label: 'Copy movement pattern', icon: 'copy', desc: 'WASD shorthand: a, aw, awd, wd, d, ds ...', fn: () => copyPattern(id) },
       { label: 'Copy as text', icon: 'copy', desc: 'Every press and release with its timing', fn: () => copyText(id) },
       { label: 'Show in folder', icon: 'folderOpen', fn: () => ks.openFolder() },
       null,
@@ -441,7 +450,7 @@
       KUI.toast(`Saved ${name}`, { kind: 'ok', action: 'Rename', onAction: () => rename(r.saved) })
     } else if (r.reason) KUI.toast('Recording stopped: ' + r.reason, { kind: 'warn' })
   })
-  ks.onLayout(loadLayout)
+  ks.onLayout(async () => { await loadLayout(); paintHeader() })
   ks.onOverlayOpen(open => {
     st.overlayOpen = open; paintStatus()
     lastSent = '' // a fresh overlay needs the current frame again
@@ -456,6 +465,11 @@
   await loadList()
   await select('live')
   requestAnimationFrame(frame)
+  // first run on a PC without NohBoard: say where the keyboard comes from, once
+  if (lay && lay.builtin && !st.nohboard && !localStorage.getItem('ks.builtinTip')) {
+    localStorage.setItem('ks.builtinTip', '1')
+    KUI.toast('No NohBoard found, showing the built-in keyboard', { ms: 9000, action: 'Settings', onAction: () => KSettings.open('general') })
+  }
   // a screenshot hook for testing: ?shot=<recording index> selects a clip and parks the playhead mid-press
   window.__ks = { select, seek, play, pause, setSpeed, get clip () { return clip }, get recs () { return recs } }
 })()

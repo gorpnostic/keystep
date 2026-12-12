@@ -1,27 +1,31 @@
 // Keystep main process: runs the raw-input helper, records clips, stores them, reads the NohBoard layout,
 // and owns the two windows (the app and the pop-out overlay for OBS).
-const { app, BrowserWindow, ipcMain, shell, screen } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, screen, dialog } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const cp = require('child_process')
+const { builtinLayout, STYLE_NAMES } = require('./builtin-layout')
 
 // test mode (tools\shot.ps1): own data folder, offscreen windows, scripted steps -> PNGs. Never pops a window up.
 if (process.env.KS_DATA) app.setPath('userData', process.env.KS_DATA)
 const SHOT = process.env.KS_SHOT ? JSON.parse(require('fs').readFileSync(process.env.KS_SHOT, 'utf8')) : null
 
 const ROOT = __dirname
-const HELPER = path.join(ROOT, 'helper', 'keystep-input.exe')
+// installed (electron-builder): the input reader and FFmpeg sit next to app.asar in resources\
+const RES = app.isPackaged ? process.resourcesPath : path.join(ROOT, 'helper')
+const HELPER_SRC = path.join(RES, 'RawInput.cs')
+let HELPER = path.join(RES, 'keystep-input.exe')
+const FFMPEG = app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'ffmpeg.exe')) ? path.join(process.resourcesPath, 'ffmpeg.exe') : 'ffmpeg'
 const DATA = app.getPath('userData')
 const REC_DIR = path.join(DATA, 'recordings')
 const TRASH_DIR = path.join(DATA, 'trash')
 const PREFS = path.join(DATA, 'prefs.json')
-const NOHBOARD = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'NohBoard')
 
 fs.mkdirSync(REC_DIR, { recursive: true })
 fs.mkdirSync(TRASH_DIR, { recursive: true })
 
 // ---------- prefs ----------
-const DEFAULT_PREFS = { hotkey: 119, overlayOnTop: true, overlayScale: 1, overlayBounds: null, winBounds: null, layout: null, preRoll: 250, postRoll: 400 }
+const DEFAULT_PREFS = { hotkey: 119, overlayOnTop: true, overlayScale: 1, overlayBounds: null, winBounds: null, layout: null, nohboardDir: null, preRoll: 250, postRoll: 400 }
 let prefs = { ...DEFAULT_PREFS }
 try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(fs.readFileSync(PREFS, 'utf8')) } } catch { }
 let prefsTimer = null
@@ -83,9 +87,16 @@ let helperOk = false
 let held = new Set() // "k160", "b0" currently down (to drop auto-repeat and keep recordings clean)
 
 function ensureHelper () {
-  const src = path.join(ROOT, 'helper', 'RawInput.cs')
-  const stale = !fs.existsSync(HELPER) || fs.statSync(src).mtimeMs > fs.statSync(HELPER).mtimeMs
-  if (!stale) return true
+  const src = HELPER_SRC
+  if (app.isPackaged) {
+    // shipped prebuilt; if it went missing (antivirus...), build a fresh one into the data folder
+    if (fs.existsSync(HELPER)) return true
+    HELPER = path.join(DATA, 'keystep-input.exe')
+    if (fs.existsSync(HELPER)) return true
+  } else {
+    const stale = !fs.existsSync(HELPER) || fs.statSync(src).mtimeMs > fs.statSync(HELPER).mtimeMs
+    if (!stale) return true
+  }
   const csc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
   const r = cp.spawnSync(csc, ['/nologo', '/optimize+', '/target:winexe', '/platform:x64', '/out:' + HELPER, src], { encoding: 'utf8' })
   if (r.status !== 0) { console.error('helper build failed', r.stdout, r.stderr); return false }
@@ -182,21 +193,81 @@ function listRecordings () {
 }
 const recPath = id => path.join(REC_DIR, path.basename(String(id)) + '.json')
 
-// ---------- NohBoard layout ----------
+// ---------- NohBoard ----------
+// NohBoard is portable, so it can be anywhere: a folder picked in Settings wins, then the usual install spots, then
+// NohBoard* folders unzipped on the Desktop / Downloads / Documents, then a running NohBoard.exe. No NohBoard at all
+// is fine: Keystep draws its own built-in layout.
+let nbDir = null
+const nbValid = d => { try { return !!d && fs.statSync(path.join(d, 'keyboards')).isDirectory() } catch { return false } }
+function nbNormalize (d) {
+  if (!d) return d
+  if (/\.exe$/i.test(d)) d = path.dirname(d)
+  if (path.basename(d).toLowerCase() === 'keyboards') d = path.dirname(d)
+  return d
+}
+function nbCandidates () {
+  const env = process.env; const home = env.USERPROFILE || ''
+  const out = [
+    path.join(env.LOCALAPPDATA || '', 'Programs', 'NohBoard'), path.join(env.ProgramFiles || '', 'NohBoard'),
+    path.join(env['ProgramFiles(x86)'] || '', 'NohBoard'), path.join(env.APPDATA || '', 'NohBoard')
+  ]
+  const places = ['Desktop', 'Downloads', 'Documents', path.join('OneDrive', 'Desktop'), path.join('OneDrive', 'Documents'), ''].map(p => path.join(home, p))
+  places.push(path.parse(home || 'C:\\').root)
+  for (const place of places) {
+    let names = []
+    try { names = fs.readdirSync(place) } catch { continue }
+    for (const n of names) {
+      if (!/nohboard/i.test(n)) continue
+      const d = path.join(place, n); out.push(d)
+      // "NohBoard-v1.3.0\NohBoard-v1.3.0\" when a zip gets extracted into a folder of its own name
+      try { for (const m of fs.readdirSync(d)) if (/nohboard/i.test(m)) out.push(path.join(d, m)) } catch { }
+    }
+  }
+  return out
+}
+function nbFromProcess () {
+  return new Promise(resolve => cp.execFile('powershell.exe', ['-NoProfile', '-Command', '(Get-Process NohBoard -ErrorAction SilentlyContinue | Select-Object -First 1).Path'],
+    { windowsHide: true, timeout: 8000 }, (e, out) => resolve(e ? null : nbNormalize((out || '').trim()) || null)))
+}
+// sync part: picked folder or a known spot. Returns true if the folder in use changed.
+function findNohBoard () {
+  const before = nbDir
+  nbDir = nbValid(prefs.nohboardDir) ? prefs.nohboardDir : (nbCandidates().find(nbValid) || null)
+  return nbDir !== before
+}
+// slow part (a PowerShell call), only when nothing was found: NohBoard running from somewhere unusual
+async function findNohBoardRunning () {
+  if (nbDir) return false
+  const d = await nbFromProcess()
+  if (!nbValid(d)) return false
+  nbDir = d; prefs.nohboardDir = d; savePrefs()
+  return true
+}
+function layoutChanged () {
+  loadLayout(true)
+  send('layout:changed')
+  if (overlay && !overlay.isDestroyed()) overlay.setBackgroundColor(layoutCache.bgColor)
+  send('status', status())
+}
+
+// ---------- layouts ----------
 let layoutCache = null
 function nbSettings () {
-  try { return JSON.parse(fs.readFileSync(path.join(NOHBOARD, 'NohBoard.json'), 'utf8')) } catch { return null }
+  if (!nbDir) return null
+  try { return JSON.parse(fs.readFileSync(path.join(nbDir, 'NohBoard.json'), 'utf8')) } catch { return null }
 }
 function loadLayout (force) {
   if (layoutCache && !force) return layoutCache
+  const want = prefs.layout
+  if (want && want.builtin) return (layoutCache = builtinLayout(want.style))
   const nb = nbSettings()
-  const pick = prefs.layout || (nb && { category: nb.LoadedCategory, keyboard: nb.LoadedKeyboard, style: nb.LoadedStyle, globalStyle: nb.LoadedGlobalStyle })
-  if (!pick) return (layoutCache = { ok: false, reason: 'NohBoard not found at ' + NOHBOARD })
+  const pick = want || (nb && nb.LoadedCategory && { category: nb.LoadedCategory, keyboard: nb.LoadedKeyboard, style: nb.LoadedStyle, globalStyle: nb.LoadedGlobalStyle })
+  if (!nbDir || !pick) return (layoutCache = { ...builtinLayout(), note: nbDir ? 'NohBoard has no layout loaded, so this is the built-in one.' : '' })
   try {
-    const catDir = path.join(NOHBOARD, 'keyboards', pick.category)
+    const catDir = path.join(nbDir, 'keyboards', pick.category)
     const kbDir = path.join(catDir, pick.keyboard)
     const kb = JSON.parse(fs.readFileSync(path.join(kbDir, 'keyboard.json'), 'utf8'))
-    const stylePath = pick.globalStyle ? path.join(NOHBOARD, 'keyboards', 'global', pick.style + '.style') : path.join(kbDir, pick.style + '.style')
+    const stylePath = pick.globalStyle ? path.join(nbDir, 'keyboards', 'global', pick.style + '.style') : path.join(kbDir, pick.style + '.style')
     const style = fs.existsSync(stylePath) ? JSON.parse(fs.readFileSync(stylePath, 'utf8')) : null
     // every image the style mentions, as data URLs (NohBoard keeps them in <category>\images)
     const images = {}
@@ -211,15 +282,17 @@ function loadLayout (force) {
     const bgColor = bg ? `rgb(${bg.Red}, ${bg.Green}, ${bg.Blue})` : '#00ff00'
     layoutCache = { ok: true, pick, width: kb.Width, height: kb.Height, elements: kb.Elements, style, images, bgColor, mouseSensitivity: nb ? nb.MouseSensitivity : 50, scrollHold: nb ? nb.ScrollHold : 50 }
   } catch (e) {
-    layoutCache = { ok: false, reason: 'Could not read the NohBoard layout: ' + e.message, pick }
+    // never leave the stage empty: show the built-in layout and say why
+    layoutCache = { ...builtinLayout(), note: `Couldn't read the NohBoard layout ${pick.category} / ${pick.keyboard} (${e.code || e.message}), so this is the built-in one.` }
   }
   return layoutCache
 }
 function listLayouts () {
-  const out = []
+  const out = [{ builtin: true, category: 'Keystep', keyboard: 'Built-in', styles: STYLE_NAMES }]
+  if (!nbDir) return out
   try {
-    for (const cat of fs.readdirSync(path.join(NOHBOARD, 'keyboards'))) {
-      const cd = path.join(NOHBOARD, 'keyboards', cat)
+    for (const cat of fs.readdirSync(path.join(nbDir, 'keyboards'))) {
+      const cd = path.join(nbDir, 'keyboards', cat)
       if (!fs.statSync(cd).isDirectory() || cat === 'global') continue
       for (const kb of fs.readdirSync(cd)) {
         const kd = path.join(cd, kb)
@@ -233,8 +306,7 @@ function listLayouts () {
 }
 
 function status () {
-  const nb = nbSettings()
-  return { helperOk, recording: !!rec, recStartedAt: rec ? rec.startedAt : null, hotkey: prefs.hotkey, overlayOpen: !!(overlay && !overlay.isDestroyed()), nohboard: !!nb }
+  return { helperOk, recording: !!rec, recStartedAt: rec ? rec.startedAt : null, hotkey: prefs.hotkey, overlayOpen: !!(overlay && !overlay.isDestroyed()), nohboard: nbDir }
 }
 
 // ---------- IPC ----------
@@ -252,13 +324,33 @@ ipcMain.handle('prefs:set', (e, patch) => {
   const before = JSON.stringify(prefs.layout)
   Object.assign(prefs, patch); savePrefs()
   if ('overlayOnTop' in patch && overlay && !overlay.isDestroyed()) overlay.setAlwaysOnTop(!!prefs.overlayOnTop)
-  if ('layout' in patch && JSON.stringify(prefs.layout) !== before) { loadLayout(true); send('layout:changed') ; if (overlay && !overlay.isDestroyed()) overlay.setBackgroundColor(layoutCache.ok ? layoutCache.bgColor : '#00ff00') }
-  send('status', status())
+  if ('layout' in patch && JSON.stringify(prefs.layout) !== before) layoutChanged()
+  else send('status', status())
   return prefs
 })
 ipcMain.handle('layout:get', () => loadLayout())
-ipcMain.handle('layout:list', () => ({ list: listLayouts(), current: (loadLayout().pick) || null, fromNohBoard: !prefs.layout }))
-ipcMain.handle('layout:reload', () => { const l = loadLayout(true); send('layout:changed'); return l })
+ipcMain.handle('layout:list', () => ({ list: listLayouts(), current: loadLayout().pick || null, follow: !prefs.layout, note: loadLayout().note || '', nohboard: nbDir, picked: !!prefs.nohboardDir }))
+ipcMain.handle('layout:reload', () => { findNohBoard(); layoutChanged(); return layoutCache })
+// pick NohBoard's folder by hand (it's portable, so it can live anywhere)
+ipcMain.handle('nohboard:pick', async e => {
+  const w = BrowserWindow.fromWebContents(e.sender)
+  const r = await dialog.showOpenDialog(w, { title: 'Find your NohBoard folder (the one with NohBoard.exe in it)', defaultPath: nbDir || app.getPath('downloads'), properties: ['openDirectory'] })
+  if (r.canceled || !r.filePaths[0]) return { canceled: true }
+  const d = nbNormalize(r.filePaths[0])
+  if (!nbValid(d)) return { error: 'That folder has no "keyboards" folder in it. Pick the folder NohBoard.exe is in.' }
+  prefs.nohboardDir = d; savePrefs()
+  if (prefs.layout && !prefs.layout.builtin) prefs.layout = null // a layout from the old folder may not exist here
+  findNohBoard(); layoutChanged()
+  return { dir: nbDir }
+})
+// forget the picked folder and look again (known spots, then a running NohBoard)
+ipcMain.handle('nohboard:detect', async () => {
+  prefs.nohboardDir = null; savePrefs()
+  findNohBoard(); await findNohBoardRunning()
+  layoutChanged()
+  return { dir: nbDir }
+})
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), data: DATA }))
 ipcMain.handle('rec:toggle', () => { toggleRecording(null); return status() })
 ipcMain.handle('rec:list', () => listRecordings())
 ipcMain.handle('rec:get', (e, id) => { try { return JSON.parse(fs.readFileSync(recPath(id), 'utf8')) } catch { return null } })
@@ -299,6 +391,8 @@ async function exportVideo (opts, onProgress = () => { }) {
   const speed = +opts.speed || 1; const fps = +opts.fps || 60; const scale = +opts.scale || 2
   const lay = loadLayout()
   if (!lay.ok) throw new Error(lay.reason)
+  const probe = cp.spawnSync(FFMPEG, ['-version'], { windowsHide: true })
+  if (probe.error) throw new Error('FFmpeg is needed to export video and was not found. Install it (winget install ffmpeg) and try again.')
   const W = Math.round(lay.width * scale / 2) * 2; const H = Math.round(lay.height * scale / 2) * 2
   const bg = opts.bg === 'green' ? 'green' : 'dark'
   const dir = path.join(app.getPath('videos'), 'Keystep')
@@ -314,7 +408,7 @@ async function exportVideo (opts, onProgress = () => { }) {
     await w.loadFile(path.join(ROOT, 'renderer', 'export.html'), { query: { id: clip.id, bg, scale: String(scale) } })
     await w.webContents.executeJavaScript('window.__ready')
     const n = Math.max(1, Math.round((to - from) / speed / 1000 * fps))
-    const ff = cp.spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', '-',
+    const ff = cp.spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', '-',
       '-vf', `scale=${W}:${H}:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow', '-crf', '14', '-movflags', '+faststart', out],
     { stdio: ['pipe', 'ignore', 'pipe'] })
     let err = ''
@@ -358,6 +452,10 @@ async function runShots () {
 // KS_EXPORT=<json file>: render one video and quit (no windows, no input reader)
 const EXPORT = process.env.KS_EXPORT ? JSON.parse(fs.readFileSync(process.env.KS_EXPORT, 'utf8')) : null
 if (SHOT) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+// one Keystep at a time (two would both read input and fight over the record hotkey)
+if (!EXPORT && !SHOT && !app.requestSingleInstanceLock()) app.exit(0)
+app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus() } })
+findNohBoard()
 app.whenReady().then(async () => {
   if (EXPORT) {
     try {
@@ -370,6 +468,7 @@ app.whenReady().then(async () => {
   createWindow()
   startHelper()
   if (prefs.overlayWasOpen && !SHOT) openOverlay()
+  if (!SHOT && await findNohBoardRunning()) layoutChanged()
 })
 app.on('before-quit', () => {
   app.isQuitting = true

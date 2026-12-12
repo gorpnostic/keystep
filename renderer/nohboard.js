@@ -47,6 +47,7 @@
     lab.style.font = font(sub.Font)
     if (lab.textContent !== text) lab.textContent = text
     node.classList.toggle('on', isPressed)
+    node.style.zIndex = isPressed ? '2' : '' // a pressed key sits above anything it overlaps (middle click under the wheel)
   }
 
   function mount (host, lay) {
@@ -88,6 +89,8 @@
       // non-rectangular keys (ISO enter...) keep their outline
       const rect = el.Boundaries.length === 4 && el.Boundaries.every(p => (p.X === b.x || p.X === b.x + b.w) && (p.Y === b.y || p.Y === b.y + b.h))
       if (!rect) node.style.clipPath = 'polygon(' + el.Boundaries.map(p => `${p.X - b.x}px ${p.Y - b.y}px`).join(', ') + ')'
+      // Keystep's built-in layout has rounded keys (NohBoard layouts are square)
+      else if (el.CornerRadius || lay.keyRadius) node.style.borderRadius = el.CornerRadius || lay.keyRadius + 'px'
       const lab = document.createElement('span')
       lab.className = 'nb-lab'
       node.appendChild(lab)

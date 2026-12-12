@@ -44,7 +44,6 @@ window.KSettings = (() => {
   async function general () {
     const body = $('sp-body')
     const prefs = await ks.prefs()
-    const { list, current, fromNohBoard } = await ks.layouts()
 
     // record hotkey: click, then press any key (read through the same raw input as recording)
     const hk = KUI.el('button', 'k-btn hk-btn', `<kbd class="k-kbd">${esc(KS.label('k' + prefs.hotkey))}</kbd>`)
@@ -62,29 +61,57 @@ window.KSettings = (() => {
       })
     }
 
-    // layout: follow whatever NohBoard has loaded, or pick one
+    // layout: Keystep's built-in one, whatever NohBoard has loaded, or a NohBoard layout by name
+    const L = await ks.layouts()
+    const BUILTIN = 'builtin'
+    const keyOf = l => l.builtin ? BUILTIN : l.category + '/' + l.keyboard
     const laySel = KUI.el('select', 'k-select')
-    laySel.innerHTML = `<option value="">Follow NohBoard</option>` + list.map(l => `<option value="${esc(l.category + '/' + l.keyboard)}">${esc(l.category + ' / ' + l.keyboard)}</option>`).join('')
-    laySel.value = fromNohBoard ? '' : (current ? current.category + '/' + current.keyboard : '')
+    laySel.innerHTML = (L.nohboard ? `<option value="">Follow NohBoard</option>` : '') +
+      L.list.map(l => `<option value="${esc(keyOf(l))}">${esc(l.builtin ? 'Keystep built-in' : l.category + ' / ' + l.keyboard)}</option>`).join('')
+    laySel.value = L.follow && L.nohboard ? '' : (L.current ? keyOf(L.current) : BUILTIN)
     const styleSel = KUI.el('select', 'k-select')
     const fillStyles = () => {
-      const key = laySel.value || (current ? current.category + '/' + current.keyboard : '')
-      const l = list.find(x => x.category + '/' + x.keyboard === key)
+      const key = laySel.value || (L.current ? keyOf(L.current) : BUILTIN)
+      const l = L.list.find(x => keyOf(x) === key)
       styleSel.innerHTML = (l ? l.styles : []).map(s => `<option>${esc(s)}</option>`).join('')
-      if (current && l && l.styles.includes(current.style)) styleSel.value = current.style
+      if (L.current && l && l.styles.includes(L.current.style)) styleSel.value = L.current.style
       styleSel.disabled = !laySel.value
     }
     fillStyles()
     const applyLayout = async () => {
-      if (!laySel.value) await ks.setPrefs({ layout: null })
-      else { const [category, keyboard] = laySel.value.split('/'); await ks.setPrefs({ layout: { category, keyboard, style: styleSel.value, globalStyle: false } }) }
-      onChange()
+      const v = laySel.value
+      if (!v) await ks.setPrefs({ layout: null })
+      else if (v === BUILTIN) await ks.setPrefs({ layout: { builtin: true, style: styleSel.value || 'Dark' } })
+      else { const [category, keyboard] = v.split('/'); await ks.setPrefs({ layout: { category, keyboard, style: styleSel.value, globalStyle: false } }) }
+      onChange(); general()
     }
     laySel.onchange = async () => { fillStyles(); await applyLayout() }
     styleSel.onchange = applyLayout
     const reload = KUI.el('button', 'k-icon-btn', KIcon.svg('refresh', 15))
-    reload.dataset.tip = 'Reload the layout from NohBoard'
-    reload.onclick = async () => { await ks.reloadLayout(); KUI.toast('Layout reloaded', { kind: 'ok' }) }
+    reload.dataset.tip = 'Reload the layout (after changing it in NohBoard)'
+    reload.onclick = async () => { await ks.reloadLayout(); general(); KUI.toast('Layout reloaded', { kind: 'ok' }) }
+
+    // NohBoard's folder: found on its own, or picked by hand
+    const browse = KUI.el('button', 'k-btn sm', 'Browse...')
+    browse.onclick = async () => {
+      const r = await ks.pickNohBoard()
+      if (r.error) KUI.toast(r.error, { kind: 'warn', ms: 7000 })
+      else if (r.dir) { KUI.toast('Using NohBoard from ' + r.dir, { kind: 'ok' }); onChange(); general() }
+    }
+    const find = KUI.el('button', 'k-icon-btn', KIcon.svg('search', 15))
+    find.dataset.tip = 'Look for NohBoard again'
+    find.onclick = async () => {
+      const r = await ks.detectNohBoard()
+      KUI.toast(r.dir ? 'Found NohBoard in ' + r.dir : 'No NohBoard found. If it is unzipped somewhere unusual, use Browse.', { kind: r.dir ? 'ok' : 'warn', ms: 6000 })
+      onChange(); general()
+    }
+    const nbDesc = L.nohboard
+      ? `${L.picked ? 'Using' : 'Found'} <b>${esc(L.nohboard)}</b>`
+      : 'Not found. That\'s fine: Keystep shows its own keyboard. If you use NohBoard, point Keystep at the folder NohBoard.exe is in to get your layout.'
+    const layDesc = (L.current && L.current.builtin
+      ? `Showing Keystep's built-in keyboard.`
+      : L.current ? `Showing <b>${esc(L.current.category)} / ${esc(L.current.keyboard)}</b>. "Follow NohBoard" uses whatever NohBoard has loaded.` : '') +
+      (L.note ? ` <span class="sp-warn">${esc(L.note)}</span>` : '')
 
     const onTop = KUI.switchEl(prefs.overlayOnTop, async v => { await ks.setPrefs({ overlayOnTop: v }); onChange() })
     const scale = KUI.seg([1, 1.5, 2].map(v => ({ value: v, label: v + 'x' })), prefs.overlayScale || 1, async v => { await ks.setPrefs({ overlayScale: v }); ks.fitOverlay() })
@@ -98,7 +125,8 @@ window.KSettings = (() => {
         setting('Recordings', 'Saved as small JSON files, one per clip.', folder)
       ]),
       group('Layout', [
-        setting('Keyboard layout', current ? `Showing <b>${esc(current.category)} / ${esc(current.keyboard)}</b>. "Follow NohBoard" uses whatever NohBoard has loaded.` : 'NohBoard was not found, so there is nothing to draw.', [laySel, reload]),
+        setting('NohBoard', nbDesc, L.nohboard ? [browse, find] : [find, browse]),
+        setting('Keyboard layout', layDesc, [laySel, reload]),
         setting('Style', 'Pick a layout above to choose one of its styles.', styleSel)
       ]),
       group('Overlay window', [
@@ -153,12 +181,13 @@ window.KSettings = (() => {
     })
   }
 
-  function about () {
+  async function about () {
+    const info = await ks.info()
     $('sp-body').innerHTML = `<section><div class="sp-h"><h3>Keystep</h3></div>
       <p class="sp-note">Record a keybind sequence at full speed, then replay it in slow motion on your NohBoard layout so you can show someone exactly what your hands did.</p>
       <p class="sp-note">Input is read passively through Windows Raw Input, the same way NohBoard and OBS see it. Nothing is sent to or injected into any game.</p>
       <p class="sp-note">Shortcuts: <kbd class="k-kbd">Space</kbd> play/pause · <kbd class="k-kbd">Left</kbd> <kbd class="k-kbd">Right</kbd> step one press · <kbd class="k-kbd">Shift</kbd>+arrows nudge 10 ms · <kbd class="k-kbd">1</kbd>-<kbd class="k-kbd">4</kbd> speed · <kbd class="k-kbd">L</kbd> loop · <kbd class="k-kbd">O</kbd> overlay · <kbd class="k-kbd">F2</kbd> rename</p>
-      <p class="sp-note">v0.1.0 · made by Kainz</p></section>`
+      <p class="sp-note">v${esc(info.version)} · made by Kainz</p></section>`
   }
 
   return { init, open, close }

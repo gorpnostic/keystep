@@ -89,3 +89,4 @@ html[data-motion=off] .rec-btn.on .rdot { animation: none; }
 .ex-form { display: flex; flex-direction: column; gap: 10px; min-width: 380px; }
 .ex-form .k-seg { justify-self: start; }
 .ex-form .k-hint { margin-top: 4px; }
+.sp-warn { color: var(--k-warning); }
