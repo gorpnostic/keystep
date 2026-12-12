@@ -1,7 +1,7 @@
 {
   "name": "keystep",
   "productName": "Keystep",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Record keybinds and mouse inputs, replay them in slow motion on your NohBoard layout.",
   "main": "main.js",
   "author": "Kainz",
@@ -9,9 +9,33 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "build-helper": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-helper.ps1"
+    "build-helper": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-helper.ps1",
+    "dist": "pwsh -NoProfile -File tools/dist.ps1"
   },
   "devDependencies": {
-    "electron": "^45.6.0"
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.kainz.keystep",
+    "productName": "Keystep",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "builtin-layout.js", "renderer/**/*", "package.json"],
+    "extraResources": [
+      { "from": "helper/keystep-input.exe", "to": "keystep-input.exe" },
+      { "from": "helper/RawInput.cs", "to": "RawInput.cs" },
+      { "from": "vendor/ffmpeg.exe", "to": "ffmpeg.exe" }
+    ],
+    "win": { "target": "nsis", "icon": "renderer/icon.png" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Keystep",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Keystep-Setup-${version}.${ext}"
+    }
   }
 }

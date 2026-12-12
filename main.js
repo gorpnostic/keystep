@@ -395,8 +395,9 @@ async function exportVideo (opts, onProgress = () => { }) {
   if (probe.error) throw new Error('FFmpeg is needed to export video and was not found. Install it (winget install ffmpeg) and try again.')
   const W = Math.round(lay.width * scale / 2) * 2; const H = Math.round(lay.height * scale / 2) * 2
   const bg = opts.bg === 'green' ? 'green' : 'dark'
-  const dir = path.join(app.getPath('videos'), 'Keystep')
-  fs.mkdirSync(dir, { recursive: true })
+  let videos; try { videos = app.getPath('videos') } catch { videos = path.join(DATA, 'videos') } // no Videos folder on some PCs
+  const dir = path.join(videos, 'Keystep')
+  if (!opts.out) fs.mkdirSync(dir, { recursive: true })
   const safe = clip.name.replace(/[^\w .-]+/g, '').trim() || 'clip'
   const out = opts.out || path.join(dir, `${safe} ${(from / 1000).toFixed(3)}s-${(to / 1000).toFixed(3)}s ${speed}x${bg === 'green' ? ' green' : ''}.mp4`)
   const w = new BrowserWindow({
