@@ -15,6 +15,8 @@ show someone exactly what your hands did. Made for explaining movement tech you 
 - **Export video** (player `...` menu): from the playhead (or any range), at any speed, dark or green-screen background,
   60 fps MP4 into `Videos\Keystep`. Also scriptable: `KS_EXPORT=<json> electron .` with `{ id, from, to, speed, bg }` (ms).
 - **Copy as text** (right-click a recording): every press/release with millisecond timing, for Discord.
+- **Movement shorthand**: `node tools\decode-pattern.js <recording.json>` prints the clip as WASD held-sets
+  (`a, aw, awd, wd, d, ds, ...`) with jump/crouch/scroll markers and a timed table. Write-ups live in `patterns\`.
 
 ## Run
 
